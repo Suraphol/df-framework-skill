@@ -84,7 +84,7 @@ IReportBuilder (interface)
 | `JasperReportBuilder` | JasperReports implementation - auto compile .jrxml |
 | `ReportData` | Container สำหรับ parameters และ records |
 | `ExcelTableReport` | สร้าง Excel จาก DataTable (search result export) |
-| `EmptyReportDataException` | Exception เมื่อไม่มีข้อมูลใน report |
+| `ReportDataService` | `querySql`/`queryCall` → ReportData (⚠️ ต้อง wire bean เอง — ดู 3.1) |
 
 ---
 
@@ -427,10 +427,10 @@ public class MyReportAction extends BaseDlaAction {
             // 1. Prepare ReportData
             ReportData reportData = new ReportData();
 
-            // 2. Set parameters
-            reportData.addParameter("REPORT_TITLE", "รายงานสรุปข้อมูล");
-            reportData.addParameter("ORG_NAME", getCurrentOrg().getName());
-            reportData.addParameter("GARUDA_IMAGE_PATH",
+            // 2. Set parameters (ReportData ไม่มี addParameter — ใช้ getParameterMap().put)
+            reportData.getParameterMap().put("REPORT_TITLE", "รายงานสรุปข้อมูล");
+            reportData.getParameterMap().put("ORG_NAME", getCurrentOrg().getName());
+            reportData.getParameterMap().put("GARUDA_IMAGE_PATH",
                 getServlet().getServletContext().getRealPath("/images/garuda.png"));
 
             // 3. Set print date in พ.ศ.
@@ -443,23 +443,30 @@ public class MyReportAction extends BaseDlaAction {
             };
             String printDate = cal.get(Calendar.DAY_OF_MONTH) + " "
                 + thaiMonths[cal.get(Calendar.MONTH)] + " พ.ศ. " + yearBE;
-            reportData.addParameter("PRINT_DATE", printDate);
+            reportData.getParameterMap().put("PRINT_DATE", printDate);
 
-            // 4. Query data and add records
+            // 4. Query data and set records
+            //    recordList = List ของ Map (fieldName -> value) หรือ List ของ bean
+            //    (framework แปลงเป็น String ให้เองผ่าน getReportRecordList)
             List dataList = getDlaService().listReportData(
                 baseForm.getSearchCondition());
 
             if(dataList == null || dataList.size() == 0) {
-                throw new EmptyReportDataException();
+                setMessage(mapping, form, request, response, "ไม่พบข้อมูล");
+                return list(mapping, form, request, response);
             }
 
-            String[] fieldNames = {"col1", "col2", "col3", "amount"};
-            reportData.setFieldNames(fieldNames);
-
+            List recordList = new ArrayList();
             for(int i=0; i<dataList.size(); i++) {
                 Object[] row = (Object[])dataList.get(i);
-                reportData.addRecord(row);
+                HashMap rec = new HashMap();
+                rec.put("col1", row[0]);
+                rec.put("col2", row[1]);
+                rec.put("col3", row[2]);
+                rec.put("amount", row[3]);
+                recordList.add(rec);
             }
+            reportData.setRecordList(recordList);
 
             // 5. Get template file
             File templateFile = new File(
@@ -470,9 +477,6 @@ public class MyReportAction extends BaseDlaAction {
             writeReport("JasperReportBuilder", templateFile, reportData,
                 "MyReport.pdf", mapping, form, request, response);
 
-        } catch(EmptyReportDataException e) {
-            setMessage(mapping, form, request, response, "ไม่พบข้อมูล");
-            return list(mapping, form, request, response);
         } catch(Exception e) {
             processException(mapping, form, request, response, e);
             return list(mapping, form, request, response);
@@ -489,7 +493,7 @@ public class JasperReportBuilder implements IReportBuilder {
     private JRAbstractExporter exporter = new JRPdfExporter();
 
     public boolean isRequiredRecords() {
-        return true;
+        return false;
     }
 
     public void writeReport(ReportData data, File templateFile,
@@ -523,13 +527,24 @@ public class JasperReportBuilder implements IReportBuilder {
 ### 3. Spring Configuration (applicationContext.xml)
 
 ```xml
-<!-- JasperReports PDF (default) -->
-<bean id="JasperReportBuilder"
-      class="com.depthfirst.framework.report.JasperReportBuilder"/>
+<!-- JasperReports (pooled — pattern จริงจาก DLA_HR production) -->
+<bean id="JasperReportBuilderTarget"
+      class="com.depthfirst.framework.report.JasperReportBuilder" singleton="false"/>
+<bean id="JasperReportBuilder" class="org.springframework.aop.framework.ProxyFactoryBean">
+    <property name="proxyInterfaces">
+        <value>com.depthfirst.framework.report.IReportBuilder</value>
+    </property>
+    <property name="targetSource">
+        <bean class="org.springframework.aop.target.CommonsPoolTargetSource">
+            <property name="targetBeanName"><value>JasperReportBuilderTarget</value></property>
+            <property name="maxSize"><value>10</value></property>
+        </bean>
+    </property>
+</bean>
 
-<!-- JasperReports Excel -->
-<bean id="JasperExcelReportBuilder"
-      class="com.depthfirst.framework.report.JasperReportBuilder">
+<!-- JasperReports Excel — เปลี่ยน exporter บน target bean -->
+<bean id="JasperExcelReportBuilderTarget"
+      class="com.depthfirst.framework.report.JasperReportBuilder" singleton="false">
     <property name="exporter">
         <bean class="net.sf.jasperreports.engine.export.JRXlsExporter"/>
     </property>
@@ -554,6 +569,41 @@ public class JasperReportBuilder implements IReportBuilder {
     </property>
 </bean>
 ```
+
+### ⚠️ 3.1 ReportDataService — ต้อง wire เองก่อนใช้ querySql
+
+`BaseAction.getReportDataService()` lookup Spring bean ชื่อ `"ReportDataService"` ซึ่ง
+**ไม่มีใน applicationContext.xml default** — ถ้าเรียก `querySql()` โดยไม่ wire bean นี้จะพังทันที:
+
+```xml
+<!-- pattern จริงจาก DLA_HR production -->
+<bean id="ReportDataService" parent="baseServiceWrapper">
+    <property name="proxyInterfaces">
+        <value>com.depthfirst.framework.report.IReportDataService</value>
+    </property>
+    <property name="target">
+        <bean class="com.depthfirst.framework.report.ReportDataService">
+            <property name="reportDataDAO">
+                <bean class="com.depthfirst.framework.report.ReportDataDAO" parent="hibernateDaoSupport"/>
+            </property>
+        </bean>
+    </property>
+</bean>
+```
+
+API (raw SQL อนุญาตเฉพาะงาน report อ่านอย่างเดียว):
+
+```java
+ReportData data = getReportDataService().querySql(sql, new Object[]{ id });
+ReportData data = getReportDataService().queryCall(procedureName, params);  // stored procedure
+// rows = List ของ Map (columnName -> value)
+for(int i=0; i<data.getRecordList().size(); i++) {
+    Map row = (Map)data.getRecordList().get(i);
+}
+```
+
+> รายละเอียด ReportData/IReportBuilder ฉบับเต็ม (verified กับ jar):
+> `/Users/suraphol/workspace@DF8/df_framework/docs/agent-guide/report-fileupload.md`
 
 ### 4. Struts Configuration
 
@@ -597,23 +647,12 @@ public class JasperReportBuilder implements IReportBuilder {
 ```java
 ReportData reportData = new ReportData();
 
-// Parameters
-reportData.addParameter("REPORT_TITLE", "รายชื่อบุคลากร");
+// Parameters (HashMap ธรรมดา)
+reportData.getParameterMap().put("REPORT_TITLE", "รายชื่อบุคลากร");
 
-// Field names ต้องตรงกับ <field> ใน .jrxml
-String[] fieldNames = {"name", "position", "department"};
-reportData.setFieldNames(fieldNames);
-
-// Add records (Object array ตาม fieldNames order)
-for(int i=0; i<list.size(); i++) {
-    Staff staff = (Staff)list.get(i);
-    Object[] row = new Object[]{
-        staff.getName(),
-        staff.getPosition(),
-        staff.getDepartment()
-    };
-    reportData.addRecord(row);
-}
+// Records = List ของ bean หรือ Map — key/property ต้องตรงกับ <field> ใน .jrxml
+// วิธีง่ายสุด: ส่ง list ของ domain bean ตรงๆ (framework ใช้ BeanUtil.describe แปลงให้)
+reportData.setRecordList(staffList);   // Staff มี getName/getPosition/getDepartment
 ```
 
 ### Pattern 2: Grouped Report
@@ -621,18 +660,21 @@ for(int i=0; i<list.size(); i++) {
 ```java
 ReportData reportData = new ReportData();
 
-// Fields include group field
-String[] fieldNames = {"department", "name", "salary"};
-reportData.setFieldNames(fieldNames);
-
-// Data ต้อง sort ตาม group field
-List dataList = getDlaService().find(
+// Data ต้อง sort ตาม group field; แปลงแต่ละ row เป็น Map ให้ key ตรงกับ <field>
+List dataList = getBaseDomainDAO().find(
     "select o.department, o.name, o.salary from Staff as o order by o.department, o.name",
     new Object[]{});
 
+List recordList = new ArrayList();
 for(int i=0; i<dataList.size(); i++) {
-    reportData.addRecord((Object[])dataList.get(i));
+    Object[] row = (Object[])dataList.get(i);
+    HashMap rec = new HashMap();
+    rec.put("department", row[0]);
+    rec.put("name", row[1]);
+    rec.put("salary", row[2]);
+    recordList.add(rec);
 }
+reportData.setRecordList(recordList);
 ```
 
 ### Pattern 3: Sub-Report
@@ -641,7 +683,7 @@ for(int i=0; i<dataList.size(); i++) {
 ReportData reportData = new ReportData();
 
 // Pass sub-report template path as parameter
-reportData.addParameter("SUBREPORT_DIR",
+reportData.getParameterMap().put("SUBREPORT_DIR",
     getServlet().getServletContext().getRealPath("/WEB-INF/reports/") + "/");
 
 // หรือ pass compiled sub-report
@@ -649,7 +691,7 @@ File subReportFile = new File(
     getServlet().getServletContext().getRealPath("/WEB-INF/reports/subReport.jrxml"));
 JasperReport subReport = JasperCompileManager.compileReport(
     subReportFile.getAbsolutePath());
-reportData.addParameter("SUB_REPORT", subReport);
+reportData.getParameterMap().put("SUB_REPORT", subReport);
 ```
 
 ---
@@ -974,7 +1016,8 @@ try {
 5. **Check empty data before generating**
 ```java
 if(dataList == null || dataList.size() == 0) {
-    throw new EmptyReportDataException();
+    setMessage(mapping, form, request, response, "ไม่พบข้อมูล");
+    return list(mapping, form, request, response);
 }
 ```
 
@@ -985,7 +1028,7 @@ int yearBE = cal.get(Calendar.YEAR) + 543;
 
 7. **Include Garuda emblem in government reports**
 ```java
-reportData.addParameter("GARUDA_IMAGE_PATH",
+reportData.getParameterMap().put("GARUDA_IMAGE_PATH",
     getServlet().getServletContext().getRealPath("/images/garuda.png"));
 ```
 
@@ -1036,12 +1079,12 @@ writeReport("JasperReportBuilder", templateFile, reportData,
 4. **Don't display dates in ค.ศ. (Christian Era)**
 ```java
 // DON'T
-reportData.addParameter("PRINT_DATE",
+reportData.getParameterMap().put("PRINT_DATE",
     new SimpleDateFormat("dd/MM/yyyy").format(new Date())); // 02/06/2026
 
 // DO
 int yearBE = cal.get(Calendar.YEAR) + 543;
-reportData.addParameter("PRINT_DATE",
+reportData.getParameterMap().put("PRINT_DATE",
     cal.get(Calendar.DAY_OF_MONTH) + "/" + (cal.get(Calendar.MONTH)+1) + "/" + yearBE); // 02/06/2569
 ```
 
@@ -1053,20 +1096,25 @@ List records = dataList.stream()
     .collect(Collectors.toList());
 
 // DO
+List recordList = new ArrayList();
 for(int i=0; i<dataList.size(); i++) {
     Object[] row = (Object[])dataList.get(i);
-    reportData.addRecord(row);
+    HashMap rec = new HashMap();
+    rec.put("name", row[0]);
+    recordList.add(rec);
 }
+reportData.setRecordList(recordList);
 ```
 
-6. **Don't forget to handle EmptyReportDataException**
+6. **Don't forget to check empty data before writing the report**
 ```java
 // DON'T - Missing empty data check
 writeReport("JasperReportBuilder", templateFile, reportData, ...);
 
 // DO
 if(dataList == null || dataList.size() == 0) {
-    throw new EmptyReportDataException();
+    setMessage(mapping, form, request, response, "ไม่พบข้อมูล");
+    return list(mapping, form, request, response);
 }
 ```
 
@@ -1135,7 +1183,7 @@ File template = new File(
 - ✅ ใช้ พ.ศ. สำหรับวันที่ทุกจุด
 - ✅ ใส่ตราครุฑในรายงานทางราชการ
 - ✅ ใช้ ReportData + JasperReportBuilder ผ่าน writeReport()
-- ✅ ตรวจสอบข้อมูลว่างด้วย EmptyReportDataException
+- ✅ ตรวจสอบข้อมูลว่างก่อน writeReport (setMessage + กลับหน้า list)
 - ✅ ใช้ Java expressions (ไม่ใช่ Groovy)
 - ✅ เก็บ .jrxml ไว้ที่ /WEB-INF/reports/{module}/
 - ✅ ใช้ traditional loops (ไม่ใช่ Stream API)

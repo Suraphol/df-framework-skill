@@ -30,6 +30,12 @@ DF Framework เป็น Java Web Application Framework ประกอบด�
 - **NO native SQL** — ใช้ HQL เท่านั้น
 - **NO JPA annotations** — ใช้ HBM XML mapping เท่านั้น
 
+## Canonical Reference
+
+คู่มือฉบับเต็มที่ verify ทุก signature กับ source ใน `df_framework.jar` แล้ว อยู่ที่
+`/Users/suraphol/workspace@DF8/df_framework/docs/agent-guide/` (README.md เป็นสารบัญ) —
+ถ้าเนื้อหาใน skill ขัดกับคู่มือนั้น ให้ยึดคู่มือใน repo เป็นหลัก
+
 ## Supporting Files
 
 Detailed patterns for each area:
@@ -39,6 +45,7 @@ Detailed patterns for each area:
 - [Service Layer](${CLAUDE_SKILL_DIR}/layer/service.md) — BaseDomainService, HQL queries, transaction naming
 - [DAO Layer](${CLAUDE_SKILL_DIR}/layer/dao.md) — Shared baseDomainDAO, audit trail, CRUD
 - [Model Layer](${CLAUDE_SKILL_DIR}/layer/model.md) — BaseDomain, fields, collections, display helpers
+- [SearchCondition](${CLAUDE_SKILL_DIR}/layer/search-condition.md) — reflection-based WHERE building: xxxField/xxxLikeField/xxxHql, getMoreHql, paging
 
 ### Configuration
 - [web.xml](${CLAUDE_SKILL_DIR}/config/web-xml.md) — Servlet 2.3, filter chain, session config
@@ -54,4 +61,7 @@ Detailed patterns for each area:
 - [JSP & Bootstrap](${CLAUDE_SKILL_DIR}/view/jsp-bootstrap.md) — Struts Nested Tags, BS5/AdminLTE 4, form validation, pagination
 
 ### Report
-- [iReport 3.0](${CLAUDE_SKILL_DIR}/report/ireport3.md) — JRXML, Thai fonts, Garuda headers, Buddhist Era dates
+- [iReport 3.0](${CLAUDE_SKILL_DIR}/report/ireport3.md) — JRXML, Thai fonts, Garuda headers, Buddhist Era dates, ReportDataService wiring
+
+### Utilities & File Upload
+- [Utilities & File Upload](${CLAUDE_SKILL_DIR}/util/util-fileupload.md) — FormatUtil/DateUtil/LabelValueBeanUtil/HibernateLazyUtil quick map, UploadFileService fileId flow

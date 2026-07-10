@@ -116,6 +116,22 @@ public class WebBoard extends BaseDomain {
 }
 ```
 
+### [SearchCondition](layer/search-condition.md)
+- Reflection-based WHERE building: property `xxx` + `getXxxField()` / `getXxxLikeField()` / `getXxxHql()`
+- `getMoreHql()` / `getJoinDomain()` override hooks
+- Array property → `IN (?, ?, ...)`; `hasValue()` null checks
+- Paging/sorting: `orderBy`, `orderDesc`, `position`, `pageSize`
+
+**Key Pattern:**
+```java
+public class ProductCondition extends SearchCondition {
+    private String name;                                 // → upper(o.name) like upper(?)
+    public String getNameLikeField() { return "o.name"; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+}
+```
+
 ---
 
 ## Database
@@ -191,6 +207,7 @@ public class WebBoard extends BaseDomain {
 - Thai font: TH SarabunPSK + Identity-H encoding
 - Thai Government: ตราครุฑ, พ.ศ., ลงชื่อ footer
 - ReportData + JasperReportBuilder integration
+- ⚠️ `ReportDataService` bean ต้อง wire เองก่อนใช้ `querySql()` (default ไม่มี)
 - Export: PDF (default), XLS, RTF, HTML
 - Sub-report, Grouping, Variables
 
@@ -198,17 +215,32 @@ public class WebBoard extends BaseDomain {
 ```java
 public ActionForward doPrint(...) {
     ReportData reportData = new ReportData();
-    reportData.addParameter("REPORT_TITLE", "รายงานสรุป");
-    reportData.addParameter("GARUDA_IMAGE_PATH", getRealPath("/images/garuda.png"));
-    reportData.setFieldNames(new String[]{"col1", "col2", "amount"});
+    reportData.getParameterMap().put("REPORT_TITLE", "รายงานสรุป");
+    reportData.getParameterMap().put("GARUDA_IMAGE_PATH", getRealPath("/images/garuda.png"));
+    // recordList = List ของ Map/bean, key ตรงกับ <field> ใน .jrxml
+    List recordList = new ArrayList();
     for(int i=0; i<list.size(); i++) {
-        reportData.addRecord((Object[])list.get(i));
+        Object[] row = (Object[])list.get(i);
+        HashMap rec = new HashMap();
+        rec.put("col1", row[0]);  rec.put("col2", row[1]);  rec.put("amount", row[2]);
+        recordList.add(rec);
     }
+    reportData.setRecordList(recordList);
     File template = new File(getRealPath("/WEB-INF/reports/myReport.jrxml"));
     writeReport("JasperReportBuilder", template, reportData,
         "Report.pdf", mapping, form, request, response);
 }
 ```
+
+---
+
+## Utilities & File Upload
+
+### [Utilities & File Upload](util/util-fileupload.md)
+- `com.depthfirst.framework.util` (~85 classes) — เช็คก่อนเขียน helper เองเสมอ
+- `FormatUtil` (getXxxStr pattern), `DateUtil.toStartDate/toEndDate`, `NumberUtil.thaiBaht`
+- `LabelValueBeanUtil` (dropdown), `HibernateLazyUtil` (lazy-init ก่อน export/DWR), `BeanComparator`
+- `UploadFileService`: fileId flow, ICommitService/IRollbackService (stage จนกว่า processCommit), `/download/*`
 
 ---
 
